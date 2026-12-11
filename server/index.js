@@ -4,6 +4,7 @@ const express = require("express");
 const cors = require("cors");
 
 const config = require("./config");
+const serverControl = require("./control");
 const { listModels, resetClient, sanitizeMessages, streamChat } = require("./ai");
 const { getWorkspaceInfo } = require("./tools");
 const { runAgentStream, isToolUnsupportedError } = require("./agent");
@@ -25,7 +26,10 @@ function getPublicConfig() {
     defaultWorkspace: config.workspaceDefault,
     allowWriteEnabled: config.allowWriteEnabled,
     allowCommandEnabled: config.allowCommandEnabled,
+    allowFullAccessEnabled: config.allowFullAccessEnabled,
     agentMaxSteps: config.agentMaxSteps,
+    serverPid: process.pid,
+    serverPort: config.port,
   };
 }
 
@@ -51,7 +55,41 @@ app.get("/api/health", (req, res) => {
     ok: true,
     uptime: Math.floor((Date.now() - startedAt) / 1000),
     provider: config.provider,
+    pid: process.pid,
+    port: config.port,
   });
+});
+
+// Kontrol proses hanya dari localhost dan hanya lewat header khusus.
+function requireLocalControl(req, res, next) {
+  const address = req.socket?.remoteAddress || "";
+  const local = ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(address);
+  if (!local) {
+    return res.status(403).json({ error: "Kontrol server hanya tersedia dari localhost" });
+  }
+  if (req.get("x-console-action") !== "server-control") {
+    return res.status(400).json({ error: "Header kontrol server tidak valid" });
+  }
+  return next();
+}
+
+app.post("/api/server/restart", requireLocalControl, (req, res) => {
+  const result = serverControl.scheduleRestart();
+  if (!result.ok) {
+    return res.status(500).json({ error: `Gagal menjadwalkan restart: ${result.error}` });
+  }
+  res.json({
+    ok: true,
+    action: "restart",
+    pid: process.pid,
+    launcherPid: result.launcherPid,
+  });
+  serverControl.stopCurrentProcess(300);
+});
+
+app.post("/api/server/shutdown", requireLocalControl, (req, res) => {
+  res.json({ ok: true, action: "shutdown", pid: process.pid });
+  serverControl.stopCurrentProcess(300);
 });
 
 app.get("/api/config", (req, res) => {
@@ -111,6 +149,7 @@ app.post("/api/chat", async (req, res) => {
     agent,
     allowWrite,
     allowCommand,
+    fullAccess,
   } = req.body || {};
 
   if (!config.hasApiKey) {
@@ -145,6 +184,8 @@ app.post("/api/chat", async (req, res) => {
 
   const writeAllowed = agentEnabled && config.allowWriteEnabled && Boolean(allowWrite);
   const commandAllowed = agentEnabled && config.allowCommandEnabled && Boolean(allowCommand);
+  const fullAccessAllowed =
+    agentEnabled && config.allowFullAccessEnabled && Boolean(fullAccess);
 
   res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
   res.setHeader("Cache-Control", "no-cache, no-transform");
@@ -210,6 +251,7 @@ app.post("/api/chat", async (req, res) => {
             workspace: workspaceInfo,
             allowWrite: writeAllowed,
             allowCommand: commandAllowed,
+            fullAccess: fullAccessAllowed,
           })
         );
       } catch (error) {

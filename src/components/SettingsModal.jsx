@@ -9,12 +9,18 @@ import {
   KeyRound,
   Loader2,
   Plus,
+  Power,
   RefreshCw,
+  RotateCw,
+  Server,
+  ShieldAlert,
   SlidersHorizontal,
   Terminal,
   Trash2,
   X,
 } from "lucide-react";
+
+import { fetchHealth, restartServer, shutdownServer } from "../lib/api.js";
 
 function matchProviderFromURL(urlValue, providers = []) {
   try {
@@ -63,6 +69,10 @@ export default function SettingsModal({
   const [saveError, setSaveError] = useState("");
   const [checking, setChecking] = useState(false);
   const [checkResult, setCheckResult] = useState(null);
+  const [serverBusy, setServerBusy] = useState("");
+  const [serverMessage, setServerMessage] = useState("");
+  const [serverError, setServerError] = useState("");
+  const [serverStopped, setServerStopped] = useState(false);
   const wasOpenRef = useRef(false);
 
   useEffect(() => {
@@ -79,6 +89,10 @@ export default function SettingsModal({
       setNewURLError("");
       setSaveError("");
       setCheckResult(null);
+      setServerBusy("");
+      setServerMessage("");
+      setServerError("");
+      setServerStopped(false);
     }
   }, [open, settings, config?.baseURL, config?.forcedKeyEnv]);
 
@@ -298,6 +312,70 @@ export default function SettingsModal({
     }
   };
 
+  const waitForNewServer = async (oldPid) => {
+    const deadline = Date.now() + 25_000;
+    while (Date.now() < deadline) {
+      try {
+        const health = await fetchHealth();
+        if (health?.ok && health.pid && health.pid !== oldPid) return health;
+      } catch {
+        // server sedang mati / belum siap
+      }
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    }
+    return null;
+  };
+
+  const handleRestartServer = async () => {
+    if (serverBusy) return;
+    const confirmed = window.confirm(
+      "Restart paksa server localhost:3001?\n\nPermintaan yang sedang berjalan akan terputus. Halaman dimuat ulang otomatis setelah server siap."
+    );
+    if (!confirmed) return;
+
+    setServerBusy("restart");
+    setServerError("");
+    setServerMessage("Merestart server…");
+    try {
+      const info = await restartServer();
+      const health = await waitForNewServer(info.pid);
+      if (!health) {
+        throw new Error("Server baru belum merespons. Cek terminal lalu jalankan npm start.");
+      }
+      setServerMessage(`Server aktif kembali (PID ${health.pid}). Memuat ulang…`);
+      window.setTimeout(() => window.location.reload(), 500);
+    } catch (error) {
+      setServerMessage("");
+      setServerError(error.message);
+    } finally {
+      setServerBusy("");
+    }
+  };
+
+  const handleShutdownServer = async () => {
+    if (serverBusy) return;
+    const confirmed = window.confirm(
+      "Matikan paksa server localhost:3001?\n\nPort 3001 akan dibebaskan. Jalankan npm start (atau npm run dev) untuk menyalakannya lagi."
+    );
+    if (!confirmed) return;
+
+    setServerBusy("shutdown");
+    setServerError("");
+    setServerMessage("Mematikan server…");
+    try {
+      const info = await shutdownServer();
+      setServerStopped(true);
+      setServerMessage(
+        `Server (PID ${info.pid}) dimatikan. Terminal proses Node juga berhenti. Jalankan npm start untuk menyalakan lagi.`
+      );
+    } catch (error) {
+      setServerMessage("");
+      setServerError(error.message);
+    } finally {
+      setServerBusy("");
+    }
+  };
+
   return (
     <div
       className="modal-backdrop"
@@ -424,7 +502,37 @@ export default function SettingsModal({
                   }
                 />
               </label>
+
+              <label className="toggle-row toggle-row--danger">
+                <span className="toggle-row__text">
+                  <strong>
+                    <ShieldAlert size={14} /> Akses penuh (file sensitif & folder terabaikan)
+                  </strong>
+                  <small>
+                    {config?.allowFullAccessEnabled === false
+                      ? "Dimatikan permanen lewat AGENT_ALLOW_FULL_ACCESS=0 di .env."
+                      : "Membuka .env, kredensial, kunci privat, node_modules, .git, dan dist. Tool file tetap dibatasi di dalam workspace; command berjalan seperti terminal biasa. Gunakan hanya untuk project yang kamu percayai."}
+                  </small>
+                </span>
+                <input
+                  type="checkbox"
+                  className="switch"
+                  checked={Boolean(draft.fullAccess)}
+                  disabled={!draft.agentMode || config?.allowFullAccessEnabled === false}
+                  onChange={(event) =>
+                    setDraft({ ...draft, fullAccess: event.target.checked })
+                  }
+                />
+              </label>
             </div>
+
+            {draft.agentMode && draft.fullAccess && (
+              <p className="field__hint field__hint--danger">
+                <ShieldAlert size={12} /> Akses penuh aktif. Agent bisa membaca file sensitif seperti
+                .env, dan menulisnya jika izin ubah file aktif. Jangan aktifkan untuk project yang
+                tidak kamu percayai.
+              </p>
+            )}
 
             {draft.agentMode && (draft.allowWrite || draft.allowCommand) && (
               <p className="field__hint field__hint--warn">
@@ -748,6 +856,66 @@ export default function SettingsModal({
                 </div>
               )}
             </dl>
+          </section>
+
+          <section className="form-section form-section--server">
+            <div className="form-section__title">
+              <Server size={15} /> Server lokal
+            </div>
+
+            <div className="server-meta">
+              <span>
+                Port <strong className="mono">{config?.serverPort || 3001}</strong>
+              </span>
+              <span>
+                PID <strong className="mono">{config?.serverPid || "—"}</strong>
+              </span>
+            </div>
+
+            <p className="field__hint">
+              Restart mematikan proses yang sekarang lalu menyalakannya lagi di background.
+              Matikan server membebaskan port 3001; nyalakan lagi dengan <code>npm start</code>.
+            </p>
+
+            <div className="server-actions">
+              <button
+                type="button"
+                className="btn btn--ghost btn--sm"
+                onClick={handleRestartServer}
+                disabled={Boolean(serverBusy) || serverStopped || saving}
+              >
+                {serverBusy === "restart" ? (
+                  <Loader2 size={14} className="spin" />
+                ) : (
+                  <RotateCw size={14} />
+                )}
+                Restart server
+              </button>
+              <button
+                type="button"
+                className="btn btn--danger-ghost btn--sm"
+                onClick={handleShutdownServer}
+                disabled={Boolean(serverBusy) || serverStopped || saving}
+              >
+                {serverBusy === "shutdown" ? (
+                  <Loader2 size={14} className="spin" />
+                ) : (
+                  <Power size={14} />
+                )}
+                Matikan server
+              </button>
+            </div>
+
+            {serverMessage && (
+              <p className="field__hint field__hint--ok" role="status">
+                <Check size={12} /> <span>{serverMessage}</span>
+              </p>
+            )}
+            {serverError && (
+              <p className="field__hint field__hint--danger" role="alert">
+                <AlertTriangle size={12} /> <span>{serverError}</span>
+              </p>
+            )}
           </section>
 
           {saveError && (

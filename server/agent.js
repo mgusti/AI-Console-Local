@@ -8,14 +8,16 @@ const {
   MAX_TOOL_OUTPUT,
 } = require("./tools");
 
-function buildSystemPrompt({ basePrompt, workspace, allowWrite, allowCommand }) {
+function buildSystemPrompt({ basePrompt, workspace, allowWrite, allowCommand, fullAccess }) {
   const rules = [
     "Anda adalah coding agent yang bekerja langsung di folder project pengguna.",
     `Workspace aktif: ${workspace.path}`,
     "Gunakan path relatif terhadap workspace pada semua tool. Jangan pernah memakai path absolut.",
     "Sebelum mengubah file, baca file tersebut terlebih dahulu dengan read_file. Jangan mengarang isi file.",
     "Gunakan list_directory dan search_files untuk memahami struktur project sebelum menyimpulkan sesuatu.",
-    "Jangan membaca atau menampilkan file sensitif seperti .env, kunci privat, atau kredensial. File tersebut dilindungi server.",
+    fullAccess
+      ? "Akses penuh AKTIF: file sensitif (.env, kredensial, kunci privat) dan folder yang biasanya diabaikan (node_modules, .git, dist) bisa dibaca dan diubah. Hati-hati, jangan menampilkan rahasia tanpa diminta, dan jangan mengubah .env tanpa instruksi eksplisit."
+      : "Jangan membaca atau menampilkan file sensitif seperti .env, kunci privat, atau kredensial. File tersebut dilindungi server.",
     "Untuk perubahan kecil, gunakan replace_in_file. Gunakan write_file hanya untuk file baru atau penulisan ulang total.",
     "Jangan menjalankan server long-running (dev server, watch mode) lewat run_command; minta pengguna menjalankannya.",
     "Setelah selesai, jelaskan secara ringkas file yang diubah, alasan perubahan, dan cara memverifikasinya.",
@@ -68,6 +70,7 @@ async function* runAgentStream({
   workspace,
   allowWrite = false,
   allowCommand = false,
+  fullAccess = false,
   signal,
 }) {
   const client = getClient();
@@ -76,7 +79,13 @@ async function* runAgentStream({
   const conversation = [
     {
       role: "system",
-      content: buildSystemPrompt({ basePrompt: systemPrompt, workspace, allowWrite, allowCommand }),
+      content: buildSystemPrompt({
+        basePrompt: systemPrompt,
+        workspace,
+        allowWrite,
+        allowCommand,
+        fullAccess,
+      }),
     },
     ...messages,
   ];
@@ -192,6 +201,7 @@ async function* runAgentStream({
           realRoot: workspace.realPath,
           allowWrite,
           allowCommand,
+          fullAccess,
           signal,
         });
       }

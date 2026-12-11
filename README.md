@@ -89,6 +89,7 @@ Server memilih API key berdasarkan host pada `AI_BASE_URL`. Anda dapat menyimpan
 | `AGENT_MAX_STEPS` | `8` | Batas langkah agent per permintaan |
 | `AGENT_ALLOW_WRITE` | `1` | Set `0` untuk mematikan izin tulis secara permanen |
 | `AGENT_ALLOW_COMMAND` | `1` | Set `0` untuk mematikan izin command secara permanen |
+| `AGENT_ALLOW_FULL_ACCESS` | `1` | Set `0` untuk menyembunyikan opsi akses penuh secara permanen |
 
 Provider bawaan:
 
@@ -117,6 +118,7 @@ Coding agent dapat bekerja pada satu folder project yang dipilih pengguna.
 2. Masukkan path absolut folder project, lalu pilih **Cek**.
 3. Aktifkan **Coding agent**.
 4. Aktifkan **Izinkan mengubah file** dan/atau **Izinkan menjalankan command** bila diperlukan.
+5. Aktifkan **Akses penuh** hanya jika agent perlu membaca/menulis file sensitif (`.env`, kredensial) atau folder yang biasanya diabaikan (`node_modules`, `.git`, `dist`).
 
 Contoh perintah:
 
@@ -140,11 +142,21 @@ Contoh perintah:
 
 - Path absolut dan traversal `../` ditolak.
 - Symlink yang keluar dari workspace ditolak.
-- `.env`, `.git`, dan `node_modules` tidak dapat ditulis.
-- File sensitif seperti `.env*`, kunci privat, `.npmrc`, dan kredensial tidak dapat dibaca oleh tool file.
-- Ukuran baca, tulis, pencarian, dan output dibatasi.
+- Secara default, `.env`, `.git`, dan `node_modules` tidak dapat ditulis.
+- Secara default, file sensitif seperti `.env*`, kunci privat, `.npmrc`, dan kredensial tidak dapat dibaca oleh tool file.
+- **Akses penuh** membuka pembatasan di atas; tool file tetap dibatasi di dalam workspace. `run_command` berjalan dengan hak pengguna seperti terminal biasa. Aktifkan hanya untuk project yang dipercaya; server dapat mematikannya permanen dengan `AGENT_ALLOW_FULL_ACCESS=0`.
+- Ukuran baca, tulis, pencarian, dan output dibatasi (batas lebih besar saat akses penuh aktif).
 - Command memiliki timeout dan dibatalkan ketika pengguna menekan **Stop**.
 - Model harus mendukung function calling agar coding agent dapat digunakan.
+
+## Kontrol Server
+
+Buka **Pengaturan → Server lokal** untuk mematikan atau me-restart paksa proses `localhost:3001` tanpa mencari PID di Task Manager.
+
+- **Restart server** — proses lama dihentikan, lalu proses baru dijalankan di background dan halaman dimuat ulang otomatis setelah server siap.
+- **Matikan server** — port `3001` dibebaskan dan proses Node berhenti. Nyalakan lagi dengan `npm start` atau `npm run dev`.
+
+Endpoint kontrol hanya menerima request dari `localhost` dan membutuhkan header `X-Console-Action: server-control`, sehingga tidak bisa dipanggil dari situs lain.
 
 ## Scripts
 
@@ -165,6 +177,7 @@ Contoh perintah:
 │   ├── ai.js              # Client, model, dan streaming
 │   ├── agent.js           # Loop function-calling
 │   ├── tools.js           # Tool file dan command
+│   ├── control.js         # Restart/matikan proses server
 │   └── index.js           # Express API dan static server
 ├── src/
 │   ├── components/        # Komponen antarmuka chat
@@ -184,12 +197,14 @@ Contoh perintah:
 
 | Method | Endpoint | Keterangan |
 | --- | --- | --- |
-| `GET` | `/api/health` | Status server, uptime, dan provider |
+| `GET` | `/api/health` | Status server, uptime, PID, port, dan provider |
 | `GET` | `/api/config` | Konfigurasi publik dan status API key |
 | `PUT` | `/api/config` | Memperbarui provider dan variabel API key |
 | `GET` | `/api/models` | Daftar model; gunakan `?force=1` untuk melewati cache |
 | `GET` | `/api/workspace?path=` | Memvalidasi folder workspace |
 | `POST` | `/api/chat` | Chat streaming dengan opsi agent dan workspace |
+| `POST` | `/api/server/restart` | Restart paksa server (localhost saja) |
+| `POST` | `/api/server/shutdown` | Matikan paksa server (localhost saja) |
 
 `POST /api/chat` menggunakan Server-Sent Events (SSE). Contoh event:
 

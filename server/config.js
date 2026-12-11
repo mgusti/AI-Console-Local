@@ -282,6 +282,7 @@ function computeConfigState() {
     // UI tetap bisa mengaktifkan izin; set env ke 0/false untuk mematikan permanen.
     allowWriteEnabled: !envFlagDisabled("AGENT_ALLOW_WRITE"),
     allowCommandEnabled: !envFlagDisabled("AGENT_ALLOW_COMMAND"),
+    allowFullAccessEnabled: !envFlagDisabled("AGENT_ALLOW_FULL_ACCESS"),
     agentMaxSteps: Number(process.env.AGENT_MAX_STEPS) || 8,
     port: Number(process.env.PORT) || 3001,
     host: process.env.HOST || "0.0.0.0",

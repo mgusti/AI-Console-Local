@@ -1,15 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  AlertTriangle,
-  Cpu,
-  FolderOpen,
-  Loader2,
-  Menu,
-  Plus,
-  Settings,
-  Sparkles,
-  X,
-} from "lucide-react";
+import { AlertTriangle, Menu, Sparkles, X } from "lucide-react";
 
 import Sidebar from "./components/Sidebar.jsx";
 import ChatMessage from "./components/ChatMessage.jsx";
@@ -317,6 +307,7 @@ export default function App() {
           agent: settings.agentMode,
           allowWrite: settings.allowWrite,
           allowCommand: settings.allowCommand,
+          fullAccess: settings.fullAccess,
           signal: controller.signal,
           onDelta: (delta) => {
             acc += delta;
@@ -621,62 +612,6 @@ export default function App() {
               )}
             </span>
           </div>
-
-          <div className="topbar__actions">
-            <button
-              type="button"
-              className={`workspace-chip ${workspaceInfo?.error ? "workspace-chip--error" : ""}`}
-              onClick={() => setSettingsOpen(true)}
-              title={
-                workspaceInfo?.error
-                  ? workspaceInfo.error
-                  : workspaceInfo?.path || "Pilih folder project"
-              }
-            >
-              <FolderOpen size={14} />
-              <span>{workspaceInfo?.name || "Pilih folder"}</span>
-            </button>
-
-            <div className="model-picker">
-              <Cpu size={14} />
-              <select
-                value={settings.model}
-                onChange={(event) =>
-                  setSettings((prev) => ({ ...prev, model: event.target.value }))
-                }
-                aria-label="Pilih model"
-                title="Pilih model"
-              >
-                <option value="">Default · {config?.defaultModel || "…"}</option>
-                {modelOptions.map((model) => (
-                  <option key={model} value={model}>
-                    {model}
-                  </option>
-                ))}
-              </select>
-              {modelsLoading && <Loader2 size={13} className="spin" />}
-            </div>
-
-            <button
-              type="button"
-              className="icon-btn topbar__new"
-              onClick={handleNewChat}
-              title="Percakapan baru (Ctrl K)"
-              aria-label="Percakapan baru"
-            >
-              <Plus size={18} />
-            </button>
-
-            <button
-              type="button"
-              className="icon-btn"
-              onClick={() => setSettingsOpen(true)}
-              title="Pengaturan (Ctrl ,)"
-              aria-label="Buka pengaturan"
-            >
-              <Settings size={18} />
-            </button>
-          </div>
         </header>
 
         <div className="chat-scroll" ref={scrollRef} onScroll={handleScroll}>
@@ -719,6 +654,13 @@ export default function App() {
           onStop={stop}
           streaming={streaming}
           disabled={apiDisabled}
+          models={modelOptions}
+          model={settings.model}
+          defaultModel={config?.defaultModel || ""}
+          modelsLoading={modelsLoading}
+          onModelChange={(value) =>
+            setSettings((prev) => ({ ...prev, model: value }))
+          }
         />
       </main>
 

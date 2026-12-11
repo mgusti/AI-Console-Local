@@ -12,6 +12,7 @@ export const DEFAULT_SETTINGS = {
   agentMode: true,
   allowWrite: false,
   allowCommand: false,
+  fullAccess: false,
 };
 
 function createConversation() {

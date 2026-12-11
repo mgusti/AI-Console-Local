@@ -36,6 +36,33 @@ export async function fetchWorkspace(pathValue) {
   return response.json();
 }
 
+export async function fetchHealth() {
+  const response = await fetch("/api/health", { cache: "no-store" });
+  if (!response.ok) throw new Error(await readError(response));
+  return response.json();
+}
+
+async function serverControl(action) {
+  const response = await fetch(`/api/server/${action}`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Console-Action": "server-control",
+    },
+    body: JSON.stringify({ confirm: action }),
+  });
+  if (!response.ok) throw new Error(await readError(response));
+  return response.json();
+}
+
+export function restartServer() {
+  return serverControl("restart");
+}
+
+export function shutdownServer() {
+  return serverControl("shutdown");
+}
+
 /**
  * Kirim percakapan ke backend dan terima balasan streaming (SSE).
  * onDelta dipanggil setiap potongan teks; onUsage saat ada info token.
@@ -51,6 +78,7 @@ export async function streamChat({
   agent,
   allowWrite,
   allowCommand,
+  fullAccess,
   signal,
   onDelta,
   onUsage,
@@ -71,6 +99,7 @@ export async function streamChat({
       agent,
       allowWrite,
       allowCommand,
+      fullAccess,
     }),
     signal,
   });

@@ -28,12 +28,22 @@ const IGNORED_DIRS = new Set([
 ]);
 
 const MAX_READ_BYTES = 1024 * 1024;
+const MAX_READ_BYTES_FULL = 5 * 1024 * 1024;
 const MAX_READ_LINES = 400;
+const MAX_READ_LINES_FULL = 2000;
 const MAX_WRITE_CHARS = 400_000;
+const MAX_WRITE_CHARS_FULL = 2_000_000;
 const MAX_TOOL_OUTPUT = 40_000;
 const MAX_LIST_ENTRIES = 300;
+const MAX_LIST_ENTRIES_FULL = 1200;
 const MAX_SEARCH_FILES = 4000;
+const MAX_SEARCH_FILES_FULL = 20_000;
 const MAX_SEARCH_MATCHES = 100;
+const MAX_SEARCH_MATCHES_FULL = 250;
+const MAX_SEARCH_DEPTH = 12;
+const MAX_SEARCH_DEPTH_FULL = 40;
+const MAX_SEARCH_BYTES = 400_000;
+const MAX_SEARCH_BYTES_FULL = 2_000_000;
 const MAX_COMMAND_OUTPUT = 30_000;
 
 function toPosix(value) {
@@ -50,6 +60,23 @@ function truncate(value, max = MAX_TOOL_OUTPUT) {
   const text = String(value ?? "");
   if (text.length <= max) return text;
   return `${text.slice(0, max)}\n…[dipotong ${text.length - max} karakter]`;
+}
+
+// Akses penuh memperbesar batas dan membuka folder/file yang biasanya diabaikan.
+// Tetap dibatasi di dalam workspace oleh resolveInside/assertRealInside.
+function getLimits(ctx = {}) {
+  const full = Boolean(ctx.fullAccess);
+  return {
+    full,
+    readBytes: full ? MAX_READ_BYTES_FULL : MAX_READ_BYTES,
+    readLines: full ? MAX_READ_LINES_FULL : MAX_READ_LINES,
+    writeChars: full ? MAX_WRITE_CHARS_FULL : MAX_WRITE_CHARS,
+    listEntries: full ? MAX_LIST_ENTRIES_FULL : MAX_LIST_ENTRIES,
+    searchFiles: full ? MAX_SEARCH_FILES_FULL : MAX_SEARCH_FILES,
+    searchMatches: full ? MAX_SEARCH_MATCHES_FULL : MAX_SEARCH_MATCHES,
+    searchDepth: full ? MAX_SEARCH_DEPTH_FULL : MAX_SEARCH_DEPTH,
+    searchBytes: full ? MAX_SEARCH_BYTES_FULL : MAX_SEARCH_BYTES,
+  };
 }
 
 async function getWorkspaceInfo(input) {
@@ -108,7 +135,8 @@ function displayPath(root, target) {
   return rel ? toPosix(rel) : ".";
 }
 
-function assertWritable(relativePath) {
+function assertWritable(relativePath, ctx = {}) {
+  if (ctx.fullAccess) return;
   const normalized = toPosix(String(relativePath || "")).toLowerCase();
   const segments = normalized.split("/");
   if (segments.includes(".git") || segments.includes("node_modules")) {
@@ -131,7 +159,8 @@ const SECRET_FILE_PATTERNS = [
   /^credentials?(\.json)?$/i,
 ];
 
-function assertReadable(relativePath) {
+function assertReadable(relativePath, ctx = {}) {
+  if (ctx.fullAccess) return;
   const base = path.basename(toPosix(String(relativePath || "")));
   if (SECRET_FILE_PATTERNS.some((pattern) => pattern.test(base))) {
     throw new Error(
@@ -141,6 +170,7 @@ function assertReadable(relativePath) {
 }
 
 async function listDirectory(args, ctx) {
+  const limits = getLimits(ctx);
   const target = resolveInside(ctx.root, args.path || ".");
   await assertRealInside(ctx.realRoot, target);
 
@@ -151,14 +181,17 @@ async function listDirectory(args, ctx) {
 
   const entries = await fsp.readdir(target, { withFileTypes: true });
   const visible = entries
-    .filter((entry) => !(entry.isDirectory() && IGNORED_DIRS.has(entry.name)))
+    .filter(
+      (entry) =>
+        limits.full || !(entry.isDirectory() && IGNORED_DIRS.has(entry.name))
+    )
     .sort((a, b) => {
       if (a.isDirectory() !== b.isDirectory()) return a.isDirectory() ? -1 : 1;
       return a.name.localeCompare(b.name);
     });
 
   const lines = [];
-  for (const entry of visible.slice(0, MAX_LIST_ENTRIES)) {
+  for (const entry of visible.slice(0, limits.listEntries)) {
     if (entry.isDirectory()) {
       lines.push(`${entry.name}/`);
     } else {
@@ -174,23 +207,24 @@ async function listDirectory(args, ctx) {
 
   const pathLabel = displayPath(ctx.root, target);
   const suffix =
-    visible.length > MAX_LIST_ENTRIES
-      ? `\n…[${visible.length - MAX_LIST_ENTRIES} entri lainnya tidak ditampilkan]`
+    visible.length > limits.listEntries
+      ? `\n…[${visible.length - limits.listEntries} entri lainnya tidak ditampilkan]`
       : "";
 
   return `Folder: ${pathLabel}\n${lines.join("\n") || "(kosong)"}${suffix}`;
 }
 
 async function readFile(args, ctx) {
+  const limits = getLimits(ctx);
   const target = resolveInside(ctx.root, args.path);
   await assertRealInside(ctx.realRoot, target);
-  assertReadable(args.path);
+  assertReadable(args.path, ctx);
 
   const stat = await fsp.stat(target);
   if (stat.isDirectory()) throw new Error("Path adalah folder, gunakan list_directory");
-  if (stat.size > MAX_READ_BYTES) {
+  if (stat.size > limits.readBytes) {
     throw new Error(
-      `File terlalu besar (${formatSize(stat.size)}). Maksimum ${formatSize(MAX_READ_BYTES)}`
+      `File terlalu besar (${formatSize(stat.size)}). Maksimum ${formatSize(limits.readBytes)}`
     );
   }
 
@@ -202,8 +236,8 @@ async function readFile(args, ctx) {
   const lines = content.split(/\r?\n/);
   const requestedStart = Number(args.start_line) || 1;
   const start = Math.max(1, Math.min(requestedStart, lines.length || 1));
-  const requestedEnd = Number(args.end_line) || start + MAX_READ_LINES - 1;
-  const end = Math.max(start, Math.min(requestedEnd, start + MAX_READ_LINES - 1, lines.length));
+  const requestedEnd = Number(args.end_line) || start + limits.readLines - 1;
+  const end = Math.max(start, Math.min(requestedEnd, start + limits.readLines - 1, lines.length));
 
   const width = String(end).length;
   const body = lines
@@ -221,13 +255,14 @@ async function readFile(args, ctx) {
 
 async function writeFile(args, ctx) {
   if (!ctx.allowWrite) throw new Error("Izin mengubah file belum diaktifkan");
+  const limits = getLimits(ctx);
   const relativePath = String(args.path || "");
   if (!relativePath) throw new Error("Parameter path wajib diisi");
-  assertWritable(relativePath);
+  assertWritable(relativePath, ctx);
 
   if (typeof args.content !== "string") throw new Error("Parameter content harus string");
-  if (args.content.length > MAX_WRITE_CHARS) {
-    throw new Error(`Konten terlalu besar. Maksimum ${MAX_WRITE_CHARS} karakter`);
+  if (args.content.length > limits.writeChars) {
+    throw new Error(`Konten terlalu besar. Maksimum ${limits.writeChars} karakter`);
   }
 
   const target = resolveInside(ctx.root, relativePath);
@@ -241,9 +276,10 @@ async function writeFile(args, ctx) {
 
 async function replaceInFile(args, ctx) {
   if (!ctx.allowWrite) throw new Error("Izin mengubah file belum diaktifkan");
+  const limits = getLimits(ctx);
   const relativePath = String(args.path || "");
   if (!relativePath) throw new Error("Parameter path wajib diisi");
-  assertWritable(relativePath);
+  assertWritable(relativePath, ctx);
 
   const oldString = args.old_string;
   const newString = args.new_string;
@@ -256,7 +292,7 @@ async function replaceInFile(args, ctx) {
   await assertRealInside(ctx.realRoot, target);
 
   const stat = await fsp.stat(target);
-  if (stat.size > MAX_READ_BYTES) throw new Error("File terlalu besar untuk diedit dengan tool ini");
+  if (stat.size > limits.readBytes) throw new Error("File terlalu besar untuk diedit dengan tool ini");
 
   const content = await fsp.readFile(target, "utf8");
   const occurrences = content.split(oldString).length - 1;
@@ -279,6 +315,7 @@ async function replaceInFile(args, ctx) {
 }
 
 async function searchFiles(args, ctx) {
+  const limits = getLimits(ctx);
   const query = String(args.query || "").trim();
   if (query.length < 2) throw new Error("Query minimal 2 karakter");
 
@@ -305,7 +342,7 @@ async function searchFiles(args, ctx) {
     }
 
     for (const entry of entries) {
-      if (scanned >= MAX_SEARCH_FILES || matches.length >= MAX_SEARCH_MATCHES) {
+      if (scanned >= limits.searchFiles || matches.length >= limits.searchMatches) {
         stopped = true;
         break;
       }
@@ -314,7 +351,7 @@ async function searchFiles(args, ctx) {
       const relative = current.rel === "." ? entry.name : `${current.rel}/${entry.name}`;
 
       if (entry.isDirectory()) {
-        if (!IGNORED_DIRS.has(entry.name) && current.depth < 12) {
+        if ((limits.full || !IGNORED_DIRS.has(entry.name)) && current.depth < limits.searchDepth) {
           stack.push({ dir: absolute, rel: relative, depth: current.depth + 1 });
         }
         continue;
@@ -324,14 +361,14 @@ async function searchFiles(args, ctx) {
       scanned += 1;
 
       try {
-        assertReadable(relative);
+        assertReadable(relative, ctx);
       } catch {
         continue;
       }
 
       if (entry.name.toLowerCase().includes(needle)) {
         matches.push(`${relative}  (nama file cocok)`);
-        if (matches.length >= MAX_SEARCH_MATCHES) {
+        if (matches.length >= limits.searchMatches) {
           stopped = true;
           break;
         }
@@ -343,7 +380,7 @@ async function searchFiles(args, ctx) {
       } catch {
         continue;
       }
-      if (stat.size > 400_000) continue;
+      if (stat.size > limits.searchBytes) continue;
 
       let content;
       try {
@@ -358,7 +395,7 @@ async function searchFiles(args, ctx) {
         if (lines[index].toLowerCase().includes(needle)) {
           const snippet = lines[index].trim().slice(0, 240);
           matches.push(`${relative}:${index + 1}: ${snippet}`);
-          if (matches.length >= MAX_SEARCH_MATCHES) {
+          if (matches.length >= limits.searchMatches) {
             stopped = true;
             break;
           }
@@ -368,7 +405,7 @@ async function searchFiles(args, ctx) {
   }
 
   const suffix = stopped
-    ? `\n…[pencarian dihentikan pada batas ${MAX_SEARCH_FILES} file / ${MAX_SEARCH_MATCHES} hasil]`
+    ? `\n…[pencarian dihentikan pada batas ${limits.searchFiles} file / ${limits.searchMatches} hasil]`
     : "";
 
   return `Pencarian "${query}" di ${displayPath(ctx.root, target)} (${scanned} file dipindai)\n${
@@ -561,7 +598,7 @@ const ALL_TOOLS = [
       function: {
         name: "search_files",
         description:
-          "Search text or file names recursively inside the workspace. Ignores node_modules, .git and build folders.",
+          "Search text or file names recursively inside the workspace. Ignores node_modules, .git and build folders unless full access is enabled.",
         parameters: {
           type: "object",
           properties: {
