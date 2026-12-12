@@ -1,9 +1,10 @@
-import { useRef, useState } from "react";
+﻿import { useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import {
   Check,
   Copy,
+  FileText,
   Info,
   RefreshCw,
   Sparkles,
@@ -11,6 +12,7 @@ import {
   UserRound,
 } from "lucide-react";
 import { formatTime } from "../lib/format";
+import { formatFileSize } from "../lib/files.js";
 import ToolActivity from "./ToolActivity.jsx";
 
 function CodeBlock({ children }) {
@@ -56,6 +58,52 @@ function TypingDots() {
   );
 }
 
+function AttachmentList({ attachments }) {
+  if (!attachments || attachments.length === 0) return null;
+
+  return (
+    <div className="message__attachments" aria-label="Lampiran">
+      {attachments.map((file) => {
+        if (file.kind === "image" && file.dataUrl) {
+          return (
+            <a
+              key={file.id}
+              className="message-attachment message-attachment--image"
+              href={file.dataUrl}
+              target="_blank"
+              rel="noreferrer noopener"
+              title={`${file.name} (${formatFileSize(file.size)})`}
+            >
+              <img src={file.dataUrl} alt={file.name} loading="lazy" />
+              <span className="message-attachment__caption">{file.name}</span>
+            </a>
+          );
+        }
+
+        return (
+          <div
+            key={file.id}
+            className="message-attachment message-attachment--file"
+            title={file.name}
+          >
+            <span className="message-attachment__file-icon">
+              <FileText size={15} />
+            </span>
+            <span className="message-attachment__file-meta">
+              <span className="message-attachment__name">{file.name}</span>
+              <span className="message-attachment__size">
+                {formatFileSize(file.size)}
+                {file.truncated ? " · dipotong" : ""}
+                {file.kind === "image" && !file.dataUrl ? " · pratinjau tidak tersimpan" : ""}
+              </span>
+            </span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 export default function ChatMessage({ message, isLast, onRegenerate, onStop }) {
   const [copied, setCopied] = useState(false);
   const isAssistant = message.role === "assistant";
@@ -86,6 +134,8 @@ export default function ChatMessage({ message, isLast, onRegenerate, onStop }) {
 
         {isAssistant && message.tools?.length > 0 && <ToolActivity tools={message.tools} />}
 
+        {message.attachments?.length > 0 && <AttachmentList attachments={message.attachments} />}
+
         <div className="message__content">
           {isAssistant ? (
             message.content ? (
@@ -111,7 +161,7 @@ export default function ChatMessage({ message, isLast, onRegenerate, onStop }) {
               <p className="message__empty">Tidak ada balasan.</p>
             )
           ) : (
-            <p className="user-text">{message.content}</p>
+            message.content ? <p className="user-text">{message.content}</p> : null
           )}
         </div>
 

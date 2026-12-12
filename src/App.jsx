@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+﻿import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, Menu, Sparkles, X } from "lucide-react";
 
 import Sidebar from "./components/Sidebar.jsx";
@@ -9,6 +9,7 @@ import SettingsModal from "./components/SettingsModal.jsx";
 import { useChatStore } from "./hooks/useChatStore.js";
 import { fetchConfig, fetchModels, fetchWorkspace, streamChat, updateConfig } from "./lib/api.js";
 import { uid } from "./lib/format.js";
+import { buildApiContent, MAX_ATTACHMENTS, readFileAttachment } from "./lib/files.js";
 import { KEYS, readJSON, writeJSON } from "./lib/storage.js";
 
 function normalizeBaseURLValue(value) {
@@ -72,6 +73,7 @@ export default function App() {
   const [modelWarning, setModelWarning] = useState("");
   const [workspaceInfo, setWorkspaceInfo] = useState(null);
   const [draft, setDraft] = useState("");
+  const [composerAttachments, setComposerAttachments] = useState([]);
   const [streaming, setStreaming] = useState(false);
   const [error, setError] = useState("");
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -88,7 +90,26 @@ export default function App() {
     async (force = false, { resetModel = false } = {}) => {
       setModelsLoading(true);
       try {
-        const data = await fetchModels({ force });
+        let data;
+        let lastError;
+
+        // Server dev memakai `node --watch`: menyimpan provider ke .env bisa
+        // memicu restart singkat. Coba lagi sebentar agar daftar model tetap termuat.
+        for (let attempt = 0; attempt < 3; attempt += 1) {
+          try {
+            data = await fetchModels({ force });
+            lastError = null;
+            break;
+          } catch (fetchError) {
+            lastError = fetchError;
+            if (attempt < 2) {
+              await new Promise((resolve) => setTimeout(resolve, 800 * (attempt + 1)));
+            }
+          }
+        }
+
+        if (lastError) throw lastError;
+
         const list = Array.isArray(data.models) ? data.models : [];
         setModels(list);
         setModelWarning(data.warning || "");
@@ -298,7 +319,10 @@ export default function App() {
 
       try {
         await streamChat({
-          messages: history.map(({ role, content }) => ({ role, content })),
+          messages: history.map(({ role, content, attachments }) => ({
+            role,
+            content: buildApiContent(content, attachments),
+          })),
           model,
           temperature: settings.temperature,
           maxTokens: settings.maxTokens,
@@ -365,12 +389,56 @@ export default function App() {
     [config?.defaultModel, settings, updateConversation, updateMessage]
   );
 
+  const handleAddFiles = useCallback(async (fileList) => {
+    const files = Array.from(fileList || []);
+    if (files.length === 0) return;
+
+    const remaining = MAX_ATTACHMENTS - composerAttachments.length;
+    if (remaining <= 0) {
+      setError(`Maksimal ${MAX_ATTACHMENTS} file per pesan.`);
+      return;
+    }
+
+    const selected = files.slice(0, remaining);
+    const results = await Promise.allSettled(selected.map((file) => readFileAttachment(file)));
+    const next = [];
+    const errors = [];
+
+    for (const result of results) {
+      if (result.status === "fulfilled") next.push(result.value);
+      else errors.push(result.reason?.message || "Gagal membaca file");
+    }
+
+    if (next.length > 0) {
+      setComposerAttachments((prev) => [...prev, ...next].slice(0, MAX_ATTACHMENTS));
+    }
+    if (files.length > remaining) {
+      errors.push(`Hanya ${remaining} file pertama yang ditambahkan (maks. ${MAX_ATTACHMENTS}).`);
+    }
+    if (errors.length > 0) setError(errors.join(" "));
+  }, [composerAttachments.length]);
+
+  const handleRemoveAttachment = useCallback((id) => {
+    setComposerAttachments((prev) => prev.filter((file) => file.id !== id));
+  }, []);
+
   const handleSend = useCallback(
-    (rawText) => {
+    (rawText, pendingAttachments = composerAttachments) => {
       const content = rawText.trim();
-      if (!content || streaming) return;
+      const attachments = Array.isArray(pendingAttachments) ? pendingAttachments : [];
+      if ((!content && attachments.length === 0) || streaming) return;
+
+      // Simpan metadata lampiran ke riwayat. Data URL gambar TIDAK disimpan
+      // ke localStorage agar tidak membengkak; gambar tetap dikirim ke API.
+      const storedAttachments = attachments.map((file) => {
+        if (file.kind === "image") {
+          return { id: file.id, kind: "image", name: file.name, size: file.size, type: file.type };
+        }
+        return { ...file };
+      });
 
       setDraft("");
+      setComposerAttachments([]);
       setError("");
       setSidebarOpen(false);
 
@@ -384,17 +452,20 @@ export default function App() {
         id: uid(),
         role: "user",
         content,
+        attachments: storedAttachments,
         createdAt: Date.now(),
       };
 
-      const history = [...(target.messages || []), userMessage];
+      // Untuk request saat ini, pakai attachments lengkap (termasuk dataUrl gambar).
+      const history = [...(target.messages || []), { ...userMessage, attachments }];
       const isFirstMessage = (target.messages || []).length === 0;
+      const titleSource = content || attachments[0]?.name || "Percakapan baru";
 
       updateConversation(conversationId, (conversation) => ({
         ...conversation,
         title: isFirstMessage
-          ? content.replace(/\s+/g, " ").slice(0, 48).trimEnd() +
-            (content.length > 48 ? "…" : "")
+          ? titleSource.replace(/\s+/g, " ").slice(0, 48).trimEnd() +
+            (titleSource.length > 48 ? "…" : "")
           : conversation.title,
         updatedAt: Date.now(),
         messages: [...conversation.messages, userMessage],
@@ -403,7 +474,7 @@ export default function App() {
       nearBottomRef.current = true;
       runCompletion(conversationId, history);
     },
-    [activeConversation, createNewConversation, runCompletion, streaming, updateConversation]
+    [activeConversation, composerAttachments, createNewConversation, runCompletion, streaming, updateConversation]
   );
 
   const handleRegenerate = useCallback(() => {
@@ -431,6 +502,7 @@ export default function App() {
   const handleNewChat = useCallback(() => {
     stop();
     setDraft("");
+    setComposerAttachments([]);
     setError("");
     createNewConversation();
     setSidebarOpen(false);
@@ -444,6 +516,7 @@ export default function App() {
       }
       stop();
       setActiveId(id);
+      setComposerAttachments([]);
       setSidebarOpen(false);
     },
     [activeId, setActiveId, stop]
@@ -538,6 +611,42 @@ export default function App() {
     ]
   );
 
+  const handleSwitchProvider = useCallback(
+    async (profile) => {
+      const nextBaseURL = normalizeBaseURLValue(profile?.baseURL);
+      if (!nextBaseURL) throw new Error("AI_BASE_URL tidak valid");
+
+      if (nextBaseURL === normalizeBaseURLValue(config?.baseURL)) return;
+
+      const nextKeyEnv = String(profile?.forcedKeyEnv || "").trim();
+      const updatedConfig = await updateConfig({
+        baseURL: nextBaseURL,
+        keyEnv: nextKeyEnv,
+      });
+
+      setConfig(updatedConfig);
+      syncSavedBaseURLs(updatedConfig);
+      if (updatedConfig.baseURL) {
+        writeJSON(KEYS.providerBaseURL, updatedConfig.baseURL);
+      }
+
+      if (!updatedConfig.hasApiKey) {
+        setError(
+          `API key untuk ${updatedConfig.keyEnv || "provider"} belum diset di .env. ` +
+            "Tambahkan key tersebut atau pilih provider lain."
+        );
+      } else {
+        setError("");
+      }
+
+      // Model lama belum tentu ada di provider baru; mulai dari default provider.
+      setSettings((prev) => ({ ...prev, model: updatedConfig.defaultModel || "" }));
+      // Muat model di latar belakang agar popover langsung tertutup.
+      loadModels(true, { resetModel: true }).catch(() => {});
+    },
+    [config?.baseURL, loadModels, setSettings, syncSavedBaseURLs]
+  );
+
   const handleScroll = (event) => {
     const element = event.currentTarget;
     nearBottomRef.current =
@@ -580,10 +689,14 @@ export default function App() {
         config={config}
         workspaceInfo={workspaceInfo}
         settings={settings}
+        savedBaseURLs={savedBaseURLs}
+        streaming={streaming}
         onSelect={handleSelectConversation}
         onNew={handleNewChat}
         onDelete={handleDeleteConversation}
         onOpenSettings={() => setSettingsOpen(true)}
+        onSwitchProvider={handleSwitchProvider}
+        onRefreshConfig={refreshConfig}
         onClose={() => setSidebarOpen(false)}
       />
 
@@ -661,6 +774,9 @@ export default function App() {
           onModelChange={(value) =>
             setSettings((prev) => ({ ...prev, model: value }))
           }
+          attachments={composerAttachments}
+          onAddFiles={handleAddFiles}
+          onRemoveAttachment={handleRemoveAttachment}
         />
       </main>
 

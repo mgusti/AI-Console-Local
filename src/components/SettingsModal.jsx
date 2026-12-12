@@ -21,22 +21,7 @@ import {
 } from "lucide-react";
 
 import { fetchHealth, restartServer, shutdownServer } from "../lib/api.js";
-
-function matchProviderFromURL(urlValue, providers = []) {
-  try {
-    const hostname = new URL(String(urlValue || "").trim()).hostname.toLowerCase();
-    if (!hostname) return null;
-    return (
-      providers.find((provider) =>
-        (provider.hosts || []).some(
-          (candidate) => hostname === candidate || hostname.endsWith(`.${candidate}`)
-        )
-      ) || null
-    );
-  } catch {
-    return null;
-  }
-}
+import { matchProviderFromURL } from "../lib/providers.js";
 
 export default function SettingsModal({
   open,

@@ -1,4 +1,4 @@
-const path = require("node:path");
+﻿const path = require("node:path");
 const fs = require("node:fs");
 const express = require("express");
 const cors = require("cors");
@@ -48,7 +48,7 @@ if (process.env.CORS_ORIGIN) {
   );
 }
 
-app.use(express.json({ limit: "2mb" }));
+app.use(express.json({ limit: "20mb" }));
 
 app.get("/api/health", (req, res) => {
   res.json({

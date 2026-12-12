@@ -15,8 +15,10 @@ Antarmuka chat AI berbasis **React + Express** untuk provider yang mendukung API
 - Streaming respons secara real-time dengan kontrol **Stop**
 - Riwayat percakapan multi-chat yang tersimpan di `localStorage`
 - Dukungan provider OpenAI-compatible seperti OpenAI, Ngebug, Artbloom, OpenRouter, DeepSeek, Groq, Gemini, Ollama, dan lainnya
+- Shortcut ganti provider cepat di sidebar berdasarkan `AI_BASE_URL` dan API key yang tersimpan
 - Pemilihan model dari provider atau input model kustom
 - Render Markdown, tabel, dan blok kode dengan tombol salin
+- Lampiran file pada prompt: gambar (PNG/JPEG/GIF/WebP) dan file teks/kode
 - Pengaturan system prompt, temperature, dan batas token
 - Coding agent yang dapat membaca, mencari, membuat, atau mengubah file
 - Eksekusi command dengan izin eksplisit dan batas waktu
@@ -109,6 +111,31 @@ Provider bawaan:
 | Ollama | `http://localhost:11434/v1` | Opsional |
 
 Untuk provider kustom, server mencoba menurunkan nama variabel dari hostname. Contohnya, `https://api.vendor.com/v1` menggunakan `VENDOR_API_KEY` sebelum fallback ke `AI_API_KEY`.
+
+### Ganti provider cepat
+
+Di bawah tombol **Pengaturan** pada sidebar ada kartu **Provider**. Klik kartu tersebut untuk membuka daftar:
+
+- `AI_BASE_URL` yang tersimpan di browser (termasuk provider aktif), dan
+- provider bawaan yang API key-nya sudah terisi di `.env`.
+
+Pilih salah satu untuk langsung memperbarui `AI_BASE_URL` (dan `AI_KEY_ENV` bila key dipilih eksplisit), lalu daftar model dimuat ulang dan model default provider tersebut dipakai. Entri yang API key-nya belum ada di `.env` ditandai merah dan tidak bisa dipilih. Gunakan **Kelola provider & API key** untuk menambah URL atau memilih key lain.
+
+## Lampiran File
+
+Tombol **File** di toolbar composer (ikon paperclip) membuka pemilih file. Lampiran dikirim bersama pesan pada request yang sedang berjalan:
+
+| Jenis | Format | Batas | Perlakuan |
+| --- | --- | --- | --- |
+| Gambar | PNG, JPEG, GIF, WebP | 2 MB per file | Dikirim sebagai `image_url` data URL (butuh model vision) |
+| Teks/kode | `.txt`, `.md`, `.json`, `.js`, `.ts`, `.py`, `.css`, `.html`, `.env`, dll. | 300 KB per file | Disisipkan ke prompt sebagai blok kode |
+
+- Maksimal 5 file per pesan. File yang lebih besar dipotong (teks) atau ditolak (gambar).
+- File biner selain gambar belum didukung dan akan ditolak dengan pesan error.
+- Metadata lampiran tersimpan di riwayat percakapan, tetapi data URL gambar tidak disimpan ke `localStorage` agar riwayat tidak membengkak. Gambar tetap dikirim ke API pada request terkait.
+- Pada percakapan lanjutan, teks lampiran lama ikut dikirim ulang sebagai konteks; gambar lama hanya ditandai namanya.
+- Batas ukuran body request server adalah 20 MB, dan server memvalidasi ulang tipe serta ukuran konten sebelum diteruskan ke provider.
+- Isi lampiran dikirim ke provider AI yang sedang dipakai. Jangan lampirkan data sensitif ke provider yang tidak Anda percayai.
 
 ## Coding Agent
 
@@ -206,7 +233,7 @@ Endpoint kontrol hanya menerima request dari `localhost` dan membutuhkan header 
 | `POST` | `/api/server/restart` | Restart paksa server (localhost saja) |
 | `POST` | `/api/server/shutdown` | Matikan paksa server (localhost saja) |
 
-`POST /api/chat` menggunakan Server-Sent Events (SSE). Contoh event:
+`POST /api/chat` menggunakan Server-Sent Events (SSE). Field `content` pada setiap pesan boleh berupa string atau array multimodal OpenAI (`text` dan `image_url`); server memvalidasi ulang ukuran dan tipe sebelum meneruskan ke provider. Contoh event:
 
 ```text
 data: {"delta":"Halo"}

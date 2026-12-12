@@ -1,7 +1,6 @@
 import { useMemo, useState } from "react";
 import {
   FolderOpen,
-  KeyRound,
   MessageSquare,
   Plus,
   Search,
@@ -11,6 +10,7 @@ import {
   X,
 } from "lucide-react";
 import { formatRelative } from "../lib/format";
+import ProviderSwitcher from "./ProviderSwitcher.jsx";
 
 export default function Sidebar({
   conversations,
@@ -18,10 +18,14 @@ export default function Sidebar({
   config,
   workspaceInfo,
   settings,
+  savedBaseURLs = [],
+  streaming = false,
   onSelect,
   onNew,
   onDelete,
   onOpenSettings,
+  onSwitchProvider,
+  onRefreshConfig,
   onClose,
 }) {
   const [query, setQuery] = useState("");
@@ -142,24 +146,14 @@ export default function Sidebar({
             <span>Pengaturan</span>
           </button>
 
-          <div className="provider-card">
-            <div className="provider-card__row">
-              <span
-                className={`dot ${config?.hasApiKey ? "dot--ok" : "dot--danger"}`}
-                aria-hidden="true"
-              />
-              <strong>{config ? config.providerLabel || config.provider : "memuat provider…"}</strong>
-            </div>
-            <p>{config?.baseURL || "—"}</p>
-            <div className="provider-card__key">
-              <KeyRound size={12} />
-              {config?.hasApiKey
-                ? config?.keySource
-                  ? `Aktif · ${config.keySource}`
-                  : "API key aktif"
-                : `Belum diset (${config?.keyEnv || "AI_API_KEY"})`}
-            </div>
-          </div>
+          <ProviderSwitcher
+            config={config}
+            savedBaseURLs={savedBaseURLs}
+            onSwitch={onSwitchProvider}
+            onOpenSettings={onOpenSettings}
+            onRefresh={onRefreshConfig}
+            disabled={streaming}
+          />
         </div>
       </aside>
     </>

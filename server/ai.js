@@ -1,4 +1,4 @@
-const OpenAI = require("openai");
+﻿const OpenAI = require("openai");
 const config = require("./config");
 
 let client;
@@ -118,6 +118,63 @@ async function resolveModel(requestedModel, { preferProviderModels = false } = {
   return resolved;
 }
 
+const MAX_TEXT_PART = 120_000;
+const MAX_TEXT_TOTAL = 400_000;
+const MAX_IMAGE_DATA_URL = 8 * 1024 * 1024; // ~6MB image
+const MAX_TOTAL_CONTENT = 20 * 1024 * 1024;
+const MAX_PARTS = 16;
+
+function sanitizeContent(content) {
+  if (typeof content === "string") {
+    const text = content.trim() ? content.slice(0, MAX_TEXT_PART) : "";
+    return text || null;
+  }
+
+  if (Array.isArray(content)) {
+    const parts = [];
+    let textTotal = 0;
+    let total = 0;
+
+    for (const part of content) {
+      if (!part || typeof part !== "object") continue;
+
+      if (part.type === "text" && typeof part.text === "string" && part.text.trim()) {
+        const text = part.text.slice(0, MAX_TEXT_PART);
+        textTotal += text.length;
+        total += text.length;
+        parts.push({ type: "text", text });
+      } else if (
+        part.type === "image_url" &&
+        part.image_url &&
+        typeof part.image_url.url === "string"
+      ) {
+        const url = part.image_url.url;
+        // hanya izinkan data URL gambar atau https URL
+        const isDataImage = /^data:image\/(png|jpeg|jpg|gif|webp);base64,/i.test(url);
+        const isHttps = /^https:\/\//i.test(url);
+        if ((isDataImage && url.length <= MAX_IMAGE_DATA_URL) || (isHttps && url.length <= 4096)) {
+          total += url.length;
+          parts.push({ type: "image_url", image_url: { url } });
+        }
+      }
+
+      if (textTotal > MAX_TEXT_TOTAL) break;
+      if (total > MAX_TOTAL_CONTENT) break;
+      if (parts.length >= MAX_PARTS) break;
+    }
+
+    // Normalisasi: kalau cuma 1 text part, kirim sebagai string
+    if (parts.length === 0) return null;
+    if (parts.length === 1 && parts[0].type === "text") return parts[0].text;
+    // OpenAI mensyaratkan minimal ada text saat ada image; pastikan ada.
+    const hasText = parts.some((p) => p.type === "text");
+    if (!hasText) parts.unshift({ type: "text", text: "Lihat lampiran gambar berikut." });
+    return parts;
+  }
+
+  return null;
+}
+
 function sanitizeMessages(messages) {
   if (!Array.isArray(messages) || messages.length === 0) {
     const error = new Error("Messages tidak boleh kosong");
@@ -126,17 +183,24 @@ function sanitizeMessages(messages) {
   }
 
   const cleaned = messages
-    .filter(
-      (message) =>
-        message &&
-        (message.role === "user" || message.role === "assistant") &&
-        typeof message.content === "string" &&
-        message.content.trim()
-    )
-    .map((message) => ({
-      role: message.role,
-      content: message.content.slice(0, 100_000),
-    }))
+    .filter((message) => message && (message.role === "user" || message.role === "assistant"))
+    .map((message) => {
+      const content = sanitizeContent(message.content);
+      if (!content) return null;
+      // assistant harus string
+      if (message.role === "assistant") {
+        const text =
+          typeof content === "string"
+            ? content
+            : content
+                .filter((p) => p.type === "text")
+                .map((p) => p.text)
+                .join("\n");
+        return text ? { role: "assistant", content: text } : null;
+      }
+      return { role: "user", content };
+    })
+    .filter(Boolean)
     .slice(-80);
 
   if (!cleaned.length) {
